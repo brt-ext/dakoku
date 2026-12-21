@@ -32,7 +32,7 @@
 </style>
 </head>
 <body>
-<header>打刻タブレット カメラの試し<small>版 0.1.1（GitHub Pages）・写真はどこにも保存しません</small></header>
+<header>打刻タブレット カメラの試し<small>版 0.2.0・写真は保存しません・記録の文字だけクロコへ送ります</small></header>
 <main>
   <div id="stage">
     <video id="video" playsinline muted></video>
@@ -55,13 +55,14 @@
     <tr><td>「前の写真とほぼ同じ」と出した回数</td><td id="cSame">0</td></tr>
     <tr><td>エラーの回数</td><td id="cErr">0</td></tr>
     <tr><td>前の写真との違い（0＝まったく同じ）</td><td id="cDiff">—</td></tr>
+    <tr><td>クロコへ送った記録の行</td><td id="cSent">0</td></tr>
   </table>
 
   <div id="log"></div>
 
   <div class="note">
     使い方：「カメラを付ける」→ 映像が出たら「撮る」→ 写真が 3 秒出て、カメラが止まります。次の人も同じです。<br>
-    見る所：撮った写真に、前の人の顔が残っていないか。数字と下の記録は、スクショで BRT からクロコへ。
+    見る所：撮った写真に、前の人の顔が残っていないか（残ったらその画面をスクショ）。数字と下の記録は、文字だけ自動でクロコへ届きます。写真と名前は送りません。
   </div>
 </main>
 
@@ -92,8 +93,46 @@
     function p(n) { return (n < 10 ? '0' : '') + n; }
     return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
   }
+  // 記録の文字だけを受け皿（GAS）へ送る。写真と名前は送らない
+  var LOG_URL = 'https://script.google.com/macros/s/AKfycbxw8Q2euOKPq-XJp0UUUlaGZCU0tXMXmstdXSmmRmpU7BWhjXUWqZ0HyPvTFH47VIxG/exec';
+  var VER = '0.2.0';
+  var sid = Math.random().toString(36).slice(2, 8);   // この回の印（開くたびに変わる）
+  var sendBuf = [];
+  var sentLines = 0;
+
   function log(text) {
-    logBox.textContent = hhmmss() + ' ' + text + '\n' + logBox.textContent;
+    var t = hhmmss();
+    logBox.textContent = t + ' ' + text + '\n' + logBox.textContent;
+    sendBuf.push({ t: t, text: text });
+    if (sendBuf.length > 300) { sendBuf.shift(); }
+  }
+  function flush() {
+    if (!sendBuf.length) { return; }
+    var lines = sendBuf.splice(0, 50);
+    var body = JSON.stringify({ sid: sid, ver: VER, counts: counts, lines: lines });
+    try {
+      fetch(LOG_URL, {
+        method: 'POST', mode: 'no-cors', keepalive: true,
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: body
+      }).then(function () {
+        sentLines += lines.length;
+        document.getElementById('cSent').textContent = sentLines;
+      }).catch(function () {
+        sendBuf = lines.concat(sendBuf).slice(0, 300);   // 送れなかった分は次に回す
+      });
+    } catch (e) {
+      sendBuf = lines.concat(sendBuf).slice(0, 300);
+    }
+  }
+  setInterval(flush, 5000);
+
+  // カメラと映像の今の様子を 1 行にする（スリープの前後で比べる用）
+  function camState() {
+    if (!stream) { return 'カメラなし・状態 ' + state; }
+    var tr = stream.getVideoTracks()[0];
+    return '状態 ' + state + '・線 ' + (tr ? tr.readyState + (tr.muted ? '（黙）' : '') : 'なし') +
+      '・映像 ' + (video.paused ? '止' : '動') + ' 準備 ' + video.readyState +
+      '・最後のコマから ' + Math.round((Date.now() - lastFrameAt) / 1000) + ' 秒';
   }
   function bump(id) {
     counts[id] += 1;
@@ -139,8 +178,11 @@
       var st = track.getSettings ? track.getSettings() : {};
       log('カメラが付いた：' + (track.label || '名前なし') + ' ' + (st.width || '?') + 'x' + (st.height || '?'));
       track.addEventListener('ended', function () {
+        log('カメラの線が切れた（ended）');
         if (state === 'live') { onStall('カメラの側から切られた'); }
       });
+      track.addEventListener('mute', function () { log('カメラの線が黙った（mute）'); });
+      track.addEventListener('unmute', function () { log('カメラの線が戻った（unmute）'); });
       video.srcObject = s;
       return video.play();
     }).then(function () {
@@ -178,7 +220,11 @@
       };
       video.requestVideoFrameCallback(onFrame);
     }
+    var lastWatch = Date.now();
     watchTimer = setInterval(function () {
+      var wgap = Date.now() - lastWatch;
+      lastWatch = Date.now();
+      if (wgap > 5000) { lastFrameAt = Date.now(); return; }   // ページごと止まっていた分は「止まり」に数えない
       if (state !== 'live') { return; }
       if (!video.requestVideoFrameCallback) {
         if (video.currentTime !== lastVideoTime) {
@@ -298,6 +344,13 @@
 
   // 画面が裏に回ったらカメラを止める（省電力で切られたまま気づかない、を避ける）
   document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      log('画面が裏に回った・消えた｜' + camState());
+    } else {
+      log('画面が戻った｜' + camState());
+      lastFrameAt = Date.now();   // 戻った直後は数え直す（ここから 3 秒コマが来なければ「止まり」）
+    }
+    if (document.hidden) { flush(); }
     if (document.hidden && stream && !keepOn.checked) {
       stopCamera('画面が裏に回った');
       state = 'idle';
@@ -309,8 +362,25 @@
     }
   });
 
+  // ページそのものが止められていた時間を見つける（スリープ・電源ボタンなど）
+  var lastTick = Date.now();
+  setInterval(function () {
+    var gap = Date.now() - lastTick;
+    lastTick = Date.now();
+    if (gap > 5000) {
+      log('ページが ' + Math.round(gap / 1000) + ' 秒止まっていた（スリープなど）｜' + camState());
+      lastFrameAt = Date.now();
+    }
+  }, 1000);
+  document.addEventListener('freeze', function () { log('ページが凍った（freeze）'); flush(); });
+  document.addEventListener('resume', function () { log('ページが解けた（resume）｜' + camState()); });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) { log('ページが控えから戻った（pageshow）'); } });
+  window.addEventListener('pagehide', function () { flush(); });
+  keepOn.addEventListener('change', function () { log('「比べる用：カメラを止めない」＝' + (keepOn.checked ? '入' : '切')); });
+
   show('msg');
   log('開いた：' + navigator.userAgent);
+  flush();
 })();
 </script>
 </body>
