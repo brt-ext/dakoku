@@ -32,7 +32,7 @@
 </style>
 </head>
 <body>
-<header>打刻タブレット カメラの試し<small>版 0.2.0・写真は保存しません・記録の文字だけクロコへ送ります</small></header>
+<header>打刻タブレット カメラの試し<small>版 0.2.1・写真は保存しません・記録の文字だけクロコへ送ります</small></header>
 <main>
   <div id="stage">
     <video id="video" playsinline muted></video>
@@ -95,7 +95,7 @@
   }
   // 記録の文字だけを受け皿（GAS）へ送る。写真と名前は送らない
   var LOG_URL = 'https://script.google.com/macros/s/AKfycbxw8Q2euOKPq-XJp0UUUlaGZCU0tXMXmstdXSmmRmpU7BWhjXUWqZ0HyPvTFH47VIxG/exec';
-  var VER = '0.2.0';
+  var VER = '0.2.1';
   var sid = Math.random().toString(36).slice(2, 8);   // この回の印（開くたびに変わる）
   var sendBuf = [];
   var sentLines = 0;
@@ -216,8 +216,9 @@
     if (video.requestVideoFrameCallback) {
       var onFrame = function () {
         lastFrameAt = Date.now();
-        if (state === 'live' && stream) { video.requestVideoFrameCallback(onFrame); }
+        if (stream === myStream) { video.requestVideoFrameCallback(onFrame); }
       };
+      var myStream = stream;
       video.requestVideoFrameCallback(onFrame);
     }
     var lastWatch = Date.now();
@@ -225,7 +226,8 @@
       var wgap = Date.now() - lastWatch;
       lastWatch = Date.now();
       if (wgap > 5000) { lastFrameAt = Date.now(); return; }   // ページごと止まっていた分は「止まり」に数えない
-      if (state !== 'live') { return; }
+      if (document.hidden) { lastFrameAt = Date.now(); return; }   // 画面が消えている間はコマが来ないのが普通
+      if (state !== 'live') { lastFrameAt = Date.now(); return; }  // 写真を見せている間は映像を隠しているので数えない
       if (!video.requestVideoFrameCallback) {
         if (video.currentTime !== lastVideoTime) {
           lastVideoTime = video.currentTime;
@@ -349,6 +351,7 @@
     } else {
       log('画面が戻った｜' + camState());
       lastFrameAt = Date.now();   // 戻った直後は数え直す（ここから 3 秒コマが来なければ「止まり」）
+      if (stream && video.paused) { log('★戻ったら映像が「止」のまま（前の顔が残る元）・カメラの線は ' + stream.getVideoTracks()[0].readyState); }
     }
     if (document.hidden) { flush(); }
     if (document.hidden && stream && !keepOn.checked) {
@@ -367,7 +370,7 @@
   setInterval(function () {
     var gap = Date.now() - lastTick;
     lastTick = Date.now();
-    if (gap > 5000) {
+    if (gap > 5000 && stream) {
       log('ページが ' + Math.round(gap / 1000) + ' 秒止まっていた（スリープなど）｜' + camState());
       lastFrameAt = Date.now();
     }
