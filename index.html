@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>打刻タブレット カメラの試し</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: sans-serif; background: #f4f4f1; color: #222; }
+  header { padding: 10px 14px; background: #2b3a4a; color: #fff; font-size: 15px; }
+  header small { opacity: .8; margin-left: 8px; }
+  main { padding: 12px; max-width: 760px; margin: 0 auto; }
+  #stage { position: relative; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 4 / 3; }
+  #stage video, #stage img { width: 100%; height: 100%; object-fit: cover; display: none; }
+  #stage .msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 22px; text-align: center; padding: 16px; line-height: 1.6; }
+  #banner { margin: 10px 0; padding: 10px 12px; border-radius: 8px; font-size: 17px; background: #e3e8ee; min-height: 44px; }
+  #banner.ok { background: #d9efdc; }
+  #banner.warn { background: #fde7c4; }
+  #banner.ng { background: #f8d2d2; }
+  button { font-size: 20px; padding: 16px 12px; border-radius: 10px; border: 0; background: #1f6fd0; color: #fff; width: 100%; }
+  button:disabled { background: #9aa7b5; }
+  .row { display: flex; gap: 10px; margin-top: 10px; }
+  .row label { font-size: 15px; display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 15px; background: #fff; border-radius: 8px; }
+  td { padding: 7px 10px; border-bottom: 1px solid #eee; }
+  td:last-child { text-align: right; font-weight: bold; }
+  #log { margin-top: 12px; background: #fff; border-radius: 8px; padding: 8px 10px; font-size: 12px;
+    height: 170px; overflow: auto; white-space: pre-wrap; font-family: monospace; }
+  .note { font-size: 13px; color: #555; margin-top: 10px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<header>打刻タブレット カメラの試し<small>版 0.1.1（GitHub Pages）・写真はどこにも保存しません</small></header>
+<main>
+  <div id="stage">
+    <video id="video" playsinline muted></video>
+    <img id="shot" alt="">
+    <div class="msg" id="stageMsg">下の「カメラを付ける」を押してください</div>
+  </div>
+
+  <div id="banner">待っています</div>
+
+  <button id="btn">カメラを付ける</button>
+
+  <div class="row">
+    <label><input type="checkbox" id="keepOn"> 比べる用：カメラを止めない（今までの作りのまね）</label>
+  </div>
+
+  <table>
+    <tr><td>撮った回数</td><td id="cShots">0</td></tr>
+    <tr><td>映像が止まっていたのを見つけた回数</td><td id="cStall">0</td></tr>
+    <tr><td>カメラを付け直した回数</td><td id="cRestart">0</td></tr>
+    <tr><td>「前の写真とほぼ同じ」と出した回数</td><td id="cSame">0</td></tr>
+    <tr><td>エラーの回数</td><td id="cErr">0</td></tr>
+    <tr><td>前の写真との違い（0＝まったく同じ）</td><td id="cDiff">—</td></tr>
+  </table>
+
+  <div id="log"></div>
+
+  <div class="note">
+    使い方：「カメラを付ける」→ 映像が出たら「撮る」→ 写真が 3 秒出て、カメラが止まります。次の人も同じです。<br>
+    見る所：撮った写真に、前の人の顔が残っていないか。数字と下の記録は、スクショで BRT からクロコへ。
+  </div>
+</main>
+
+<script>
+(function () {
+  var video = document.getElementById('video');
+  var shot = document.getElementById('shot');
+  var stageMsg = document.getElementById('stageMsg');
+  var banner = document.getElementById('banner');
+  var btn = document.getElementById('btn');
+  var keepOn = document.getElementById('keepOn');
+  var logBox = document.getElementById('log');
+
+  var stream = null;
+  var state = 'idle';          // idle / starting / live / showing
+  var lastFrameAt = 0;         // 最後に新しいコマが来た時刻
+  var lastVideoTime = -1;
+  var watchTimer = null;
+  var prevSmall = null;        // 前の写真を小さくした物（比べる用）
+  var counts = { cShots: 0, cStall: 0, cRestart: 0, cSame: 0, cErr: 0 };
+
+  var STALL_MS = 3000;         // 仮：3 秒コマが来なければ「止まった」とみなす
+  var SAME_LIMIT = 3.0;        // 仮：違いがこれ未満なら「ほぼ同じ」。実物の数字を見て直す
+  var SHOW_MS = 3000;          // 撮った写真を見せる時間
+
+  function hhmmss() {
+    var d = new Date();
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+  function log(text) {
+    logBox.textContent = hhmmss() + ' ' + text + '\n' + logBox.textContent;
+  }
+  function bump(id) {
+    counts[id] += 1;
+    document.getElementById(id).textContent = counts[id];
+  }
+  function say(text, kind) {
+    banner.textContent = text;
+    banner.className = kind || '';
+  }
+  function show(which) {
+    video.style.display = which === 'video' ? 'block' : 'none';
+    shot.style.display = which === 'shot' ? 'block' : 'none';
+    stageMsg.style.display = which === 'msg' ? 'flex' : 'none';
+  }
+
+  function stopCamera(reason) {
+    if (watchTimer) { clearInterval(watchTimer); watchTimer = null; }
+    if (stream) {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      stream = null;
+    }
+    video.pause();
+    video.srcObject = null;
+    video.removeAttribute('src');
+    video.load();
+    if (reason) { log('カメラを止めた（' + reason + '）'); }
+  }
+
+  function startCamera(isRestart) {
+    state = 'starting';
+    btn.disabled = true;
+    say(isRestart ? 'カメラを直しています…' : 'カメラを付けています…', 'warn');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      fail('このブラウザはカメラを使えません（mediaDevices が無い）');
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
+    }).then(function (s) {
+      stream = s;
+      var track = s.getVideoTracks()[0];
+      var st = track.getSettings ? track.getSettings() : {};
+      log('カメラが付いた：' + (track.label || '名前なし') + ' ' + (st.width || '?') + 'x' + (st.height || '?'));
+      track.addEventListener('ended', function () {
+        if (state === 'live') { onStall('カメラの側から切られた'); }
+      });
+      video.srcObject = s;
+      return video.play();
+    }).then(function () {
+      state = 'live';
+      lastFrameAt = Date.now();
+      lastVideoTime = -1;
+      show('video');
+      btn.textContent = '撮る';
+      btn.disabled = false;
+      say('映像が出ています。「撮る」を押してください', 'ok');
+      watchFrames();
+    }).catch(function (e) {
+      fail('カメラが付かない：' + (e && e.name ? e.name : '') + ' ' + (e && e.message ? e.message : e));
+    });
+  }
+
+  function fail(text) {
+    bump('cErr');
+    log('エラー：' + text);
+    stopCamera();
+    state = 'idle';
+    show('msg');
+    stageMsg.textContent = 'カメラが付きませんでした';
+    btn.textContent = 'カメラを付ける';
+    btn.disabled = false;
+    say(text, 'ng');
+  }
+
+  // 映像が本当に動いているかを見張る
+  function watchFrames() {
+    if (video.requestVideoFrameCallback) {
+      var onFrame = function () {
+        lastFrameAt = Date.now();
+        if (state === 'live' && stream) { video.requestVideoFrameCallback(onFrame); }
+      };
+      video.requestVideoFrameCallback(onFrame);
+    }
+    watchTimer = setInterval(function () {
+      if (state !== 'live') { return; }
+      if (!video.requestVideoFrameCallback) {
+        if (video.currentTime !== lastVideoTime) {
+          lastVideoTime = video.currentTime;
+          lastFrameAt = Date.now();
+        }
+      }
+      if (Date.now() - lastFrameAt > STALL_MS) {
+        onStall(Math.round((Date.now() - lastFrameAt) / 1000) + ' 秒コマが来ない');
+      }
+    }, 1000);
+  }
+
+  function onStall(why) {
+    bump('cStall');
+    log('映像が止まっていた（' + why + '）');
+    if (keepOn.checked) {
+      say('映像が止まっています（比べる用なので付け直しません）', 'ng');
+      lastFrameAt = Date.now();
+      return;
+    }
+    bump('cRestart');
+    stopCamera('止まっていたので付け直す');
+    startCamera(true);
+  }
+
+  // 写真を小さな白黒にして、前の写真との違いを数字にする
+  function smallGray(canvas) {
+    var c = document.createElement('canvas');
+    c.width = 32; c.height = 24;
+    var g = c.getContext('2d');
+    g.drawImage(canvas, 0, 0, 32, 24);
+    var d = g.getImageData(0, 0, 32, 24).data;
+    var out = [];
+    for (var i = 0; i < d.length; i += 4) {
+      out.push((d[i] + d[i + 1] + d[i + 2]) / 3);
+    }
+    return out;
+  }
+  function diffOf(a, b) {
+    var sum = 0;
+    for (var i = 0; i < a.length; i++) { sum += Math.abs(a[i] - b[i]); }
+    return sum / a.length;
+  }
+
+  function takeShot() {
+    if (state !== 'live') { return; }
+    var w = video.videoWidth, h = video.videoHeight;
+    if (!w || !h) {
+      bump('cErr');
+      log('エラー：映像の大きさが 0（コマが来ていない）');
+      onStall('撮ろうとしたらコマが無い');
+      return;
+    }
+    var canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    canvas.getContext('2d').drawImage(video, 0, 0, w, h);
+
+    var small = smallGray(canvas);
+    var diffText = '—';
+    var same = false;
+    if (prevSmall) {
+      var diff = diffOf(small, prevSmall);
+      diffText = diff.toFixed(1);
+      same = diff < SAME_LIMIT;
+    }
+    document.getElementById('cDiff').textContent = diffText;
+
+    if (same) {
+      bump('cSame');
+      log('前の写真とほぼ同じ（違い ' + diffText + '）→ 撮り直し');
+      say('前の写真とほぼ同じです。もう一度「撮る」を押してください', 'warn');
+      if (!keepOn.checked) {
+        bump('cRestart');
+        stopCamera('ほぼ同じだったので付け直す');
+        startCamera(true);
+      }
+      return;
+    }
+
+    prevSmall = small;
+    bump('cShots');
+    shot.src = canvas.toDataURL('image/jpeg', 0.8);
+    state = 'showing';
+    show('shot');
+    btn.disabled = true;
+    say('撮れました（' + hhmmss() + '・違い ' + diffText + '）', 'ok');
+    log('撮った ' + w + 'x' + h + '・前の写真との違い ' + diffText);
+
+    if (!keepOn.checked) { stopCamera('撮ったので止める'); }
+
+    setTimeout(function () {
+      shot.removeAttribute('src');
+      if (keepOn.checked && stream) {
+        state = 'live';
+        show('video');
+        btn.textContent = '撮る';
+        btn.disabled = false;
+        say('映像が出ています。「撮る」を押してください（カメラは止めていません）', 'ok');
+        lastFrameAt = Date.now();
+        if (!watchTimer) { watchFrames(); }
+      } else {
+        state = 'idle';
+        show('msg');
+        stageMsg.textContent = '次の人：下の「カメラを付ける」を押してください';
+        btn.textContent = 'カメラを付ける';
+        btn.disabled = false;
+        say('待っています');
+      }
+    }, SHOW_MS);
+  }
+
+  btn.addEventListener('click', function () {
+    if (state === 'idle') { startCamera(false); }
+    else if (state === 'live') { takeShot(); }
+  });
+
+  // 画面が裏に回ったらカメラを止める（省電力で切られたまま気づかない、を避ける）
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && stream && !keepOn.checked) {
+      stopCamera('画面が裏に回った');
+      state = 'idle';
+      show('msg');
+      stageMsg.textContent = '下の「カメラを付ける」を押してください';
+      btn.textContent = 'カメラを付ける';
+      btn.disabled = false;
+      say('待っています');
+    }
+  });
+
+  show('msg');
+  log('開いた：' + navigator.userAgent);
+})();
+</script>
+</body>
+</html>
