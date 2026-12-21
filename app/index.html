@@ -100,7 +100,7 @@
   var API = 'https://script.google.com/macros/s/AKfycbwD0MS4YrEspMXy9Fi0oP7uCq2hbCzhdSJgAuv0b0rQGDIq-5X8uBFVVFbIeDIrz5Qebw/exec';
   // 記録の文字だけの受け皿（1 段目と同じ。名前・写真は送らない）
   var LOG_URL = 'https://script.google.com/macros/s/AKfycbxw8Q2euOKPq-XJp0UUUlaGZCU0tXMXmstdXSmmRmpU7BWhjXUWqZ0HyPvTFH47VIxG/exec';
-  var VER = 'app0.1.0';
+  var VER = 'app0.1.1';
 
   var STALL_MS = 3000;     // 3 秒コマが来なければ「止まった」（1 段目と同じ）
   var SAME_LIMIT = 3.0;    // 前の写真との違いがこれ未満なら撮り直し（1 段目の実測：止まったコマ 0.0・別の写真の最小 14.0）
@@ -287,6 +287,16 @@
     if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
     video.pause(); video.srcObject = null; video.removeAttribute('src'); video.load();
   }
+  // 同じ置き場のほかのタブ（打刻のページ・カメラの試しのページ）と、カメラの取り合いをしないための合図
+  var camBc = null;
+  try {
+    camBc = new BroadcastChannel('dakoku-cam');
+    camBc.onmessage = function () {
+      if (!stream && view !== 'cam') { return; }
+      log('ほかのタブがカメラを使うので放した（' + view + '）');
+      goList();
+    };
+  } catch (e) {}
   function camSay(text, ng) { $('camMsg').textContent = text; $('camMsg').className = ng ? 'msg ng' : 'msg'; }
   function openCam() {
     $('camTitle').textContent = cur.n + ' さん：' + cur.kind;
@@ -301,6 +311,7 @@
     camSay('カメラを付けています…');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camFail('このブラウザはカメラを使えません'); return; }
     var mine = cur;
+    if (camBc) { try { camBc.postMessage({ from: sid }); } catch (e) {} }   // ほかのタブの自前のページにカメラを放させる
     navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false })
       .then(function (s) {
         if (cur !== mine || view !== 'cam') { s.getTracks().forEach(function (t) { t.stop(); }); return; }
@@ -315,7 +326,15 @@
           camSay('顔を映して、下のボタンを押してください');
         });
       })
-      .catch(function (e) { camFail('カメラが付きません：' + (e && e.name ? e.name : e)); });
+      .catch(function (e) {
+        var name = e && e.name ? e.name : String(e);
+        // スマレジなど、ほかのタブがカメラを持ったままだと NotReadableError／AbortError になる（こちらからは放させられない）
+        if (name === 'NotReadableError' || name === 'AbortError') {
+          camFail('ほかのタブ（スマレジなど）がカメラを使っています。そのタブを閉じてください：' + name);
+        } else {
+          camFail('カメラが付きません：' + name);
+        }
+      });
   }
   function camFail(text) {
     log('カメラのエラー：' + text);
@@ -439,7 +458,7 @@
   // ---- はじめの設定 ----
   $('kBtn').addEventListener('click', function () {
     var v = $('kIn').value.trim();
-    if (v.length < 8) { $('kMsg').textContent = '8 字以上です'; $('kMsg').className = 'msg ng'; return; }
+    if (!v) { $('kMsg').textContent = '合言葉を入れてください'; $('kMsg').className = 'msg ng'; return; }
     K = v; store('dk_k', K); $('kIn').value = '';
     $('kMsg').textContent = '確かめています…'; $('kMsg').className = 'msg';
     loadList();
