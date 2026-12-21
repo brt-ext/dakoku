@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="robots" content="noindex">
+<title>打刻</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; font-family: sans-serif; background: #f4f4f1; color: #222; user-select: none; }
+  header { padding: 10px 14px; background: #2b3a4a; color: #fff; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  #clock { font-size: 30px; font-weight: bold; letter-spacing: 1px; }
+  header small { opacity: .85; font-size: 13px; }
+  #net { margin-left: auto; font-size: 13px; padding: 3px 8px; border-radius: 6px; background: #46586b; }
+  #net.warn { background: #b86a00; }
+  main { padding: 12px; max-width: 760px; margin: 0 auto; }
+  section { display: none; }
+  section.on { display: block; }
+  h2 { font-size: 24px; margin: 6px 0 12px; text-align: center; }
+  .msg { min-height: 30px; text-align: center; font-size: 17px; margin: 8px 0; color: #444; }
+  .msg.ng { color: #b00020; font-weight: bold; }
+  button { font-size: 20px; border: 0; border-radius: 10px; background: #1f6fd0; color: #fff; padding: 16px 12px; }
+  button.sub { background: #8a96a3; }
+  button.dim { background: #b9c6d6; }
+  #names button { display: flex; width: 100%; justify-content: space-between; align-items: center; margin-bottom: 8px;
+    background: #fff; color: #222; font-size: 23px; padding: 18px 16px; border: 1px solid #d5d5d0; text-align: left; }
+  .tag { font-size: 14px; padding: 4px 10px; border-radius: 6px; color: #fff; background: #2e8b3d; }
+  .tag.rest { background: #b86a00; }
+  .tag.out { background: #8a96a3; }
+  #kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #kinds button { font-size: 28px; padding: 30px 8px; }
+  #dots { text-align: center; font-size: 40px; letter-spacing: 12px; height: 56px; }
+  #pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; max-width: 420px; margin: 0 auto; }
+  #pad button { font-size: 30px; padding: 20px 0; background: #fff; color: #222; border: 1px solid #d5d5d0; }
+  #pad button.act { background: #1f6fd0; color: #fff; font-size: 22px; }
+  #stage { position: relative; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 3 / 4; max-height: 52vh; margin: 0 auto; }
+  #stage video, #stage img { width: 100%; height: 100%; object-fit: cover; display: block; transform: scaleX(-1); }
+  .wide { width: 100%; margin-top: 12px; }
+  .back { width: 100%; margin-top: 14px; }
+  #setup input { width: 100%; font-size: 22px; padding: 14px; border-radius: 10px; border: 1px solid #aaa; margin: 10px 0; }
+  #doneText { font-size: 26px; text-align: center; margin: 14px 0; font-weight: bold; }
+</style>
+</head>
+<body>
+<header>
+  <span id="clock">--:--:--</span>
+  <small>打刻（試し中）版 0.1.0｜スマレジにも今までどおり打ってください</small>
+  <span id="net">準備中</span>
+</header>
+<main>
+  <section id="setup">
+    <h2>はじめの設定</h2>
+    <div class="msg">合言葉を入れてください（BRT が 1 回だけ入れます）</div>
+    <input id="kIn" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button class="wide" id="kBtn">決める</button>
+    <div class="msg" id="kMsg"></div>
+  </section>
+
+  <section id="list">
+    <div class="msg" id="listMsg">名前を押してください</div>
+    <div id="names"></div>
+  </section>
+
+  <section id="kind">
+    <h2 id="kindName"></h2>
+    <div id="kinds">
+      <button data-k="出勤">出勤</button>
+      <button data-k="退勤">退勤</button>
+      <button data-k="休憩">休憩</button>
+      <button data-k="復帰">復帰</button>
+    </div>
+    <button class="sub back" data-back>もどる</button>
+  </section>
+
+  <section id="pin">
+    <h2 id="pinTitle"></h2>
+    <div class="msg" id="pinMsg">パスコードを入れてください</div>
+    <div id="dots"></div>
+    <div id="pad"></div>
+    <button class="sub back" data-back>もどる</button>
+  </section>
+
+  <section id="cam">
+    <h2 id="camTitle"></h2>
+    <div id="stage"><video id="video" playsinline muted></video></div>
+    <div class="msg" id="camMsg"></div>
+    <button class="wide" id="shotBtn" disabled>撮る</button>
+    <button class="sub back" data-back>もどる</button>
+  </section>
+
+  <section id="done">
+    <div id="stage2" style="max-width:300px;margin:0 auto;border-radius:10px;overflow:hidden"><img id="shot" alt="" style="width:100%;display:block;transform:scaleX(-1)"></div>
+    <div id="doneText"></div>
+  </section>
+</main>
+
+<script>
+(function () {
+  // 打刻の受け皿（GAS）。合言葉が合わないと何も返さない
+  var API = 'https://script.google.com/macros/s/AKfycbwD0MS4YrEspMXy9Fi0oP7uCq2hbCzhdSJgAuv0b0rQGDIq-5X8uBFVVFbIeDIrz5Qebw/exec';
+  // 記録の文字だけの受け皿（1 段目と同じ。名前・写真は送らない）
+  var LOG_URL = 'https://script.google.com/macros/s/AKfycbxw8Q2euOKPq-XJp0UUUlaGZCU0tXMXmstdXSmmRmpU7BWhjXUWqZ0HyPvTFH47VIxG/exec';
+  var VER = 'app0.1.0';
+
+  var STALL_MS = 3000;     // 3 秒コマが来なければ「止まった」（1 段目と同じ）
+  var SAME_LIMIT = 3.0;    // 前の写真との違いがこれ未満なら撮り直し（1 段目の実測：止まったコマ 0.0・別の写真の最小 14.0）
+  var IDLE_MS = 40000;     // 仮：40 秒さわらなければ一覧にもどる
+  var DONE_MS = 2500;      // 仮：打刻のあと写真を見せる時間
+  var LIST_MS = 300000;    // 仮：5 分ごとに名前の一覧を取り直す
+  var RETRY_MS = 30000;    // 仮：送れなかった打刻は 30 秒ごとに送り直す
+
+  function $(id) { return document.getElementById(id); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function hhmmss(d) { d = d || new Date(); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()); }
+  function ymd(d) { d = d || new Date(); return d.getFullYear() + '/' + pad2(d.getMonth() + 1) + '/' + pad2(d.getDate()); }
+  function store(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); return true; } catch (e) { return false; } }
+  function load(key, def) { try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : def; } catch (e) { return def; } }
+
+  // ---- 記録（文字だけ・名前は入れない）----
+  var sid = Math.random().toString(36).slice(2, 8);
+  var logBuf = [];
+  function log(text) { logBuf.push({ t: hhmmss(), text: text }); if (logBuf.length > 200) { logBuf.shift(); } }
+  function flushLog() {
+    if (!logBuf.length) { return; }
+    var lines = logBuf.splice(0, 50);
+    try {
+      fetch(LOG_URL, { method: 'POST', mode: 'no-cors', keepalive: true,
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify({ sid: sid, ver: VER, counts: { q: queue.length }, lines: lines }) })
+        .catch(function () { logBuf = lines.concat(logBuf).slice(0, 200); });
+    } catch (e) { /* 送れなくても打刻は止めない */ }
+  }
+  setInterval(flushLog, 5000);
+
+  // ---- 持っている物 ----
+  var K = load('dk_k', '');
+  var staff = load('dk_staff', null);        // { salt, list:[{n,h}], status:{名前:種類}, day }
+  var queue = load('dk_q', []);              // まだ送れていない打刻
+  var cur = null;                            // 今打とうとしている { n, h, kind }
+  var view = 'list';
+  var lastTouch = Date.now();
+  var prevSmall = null;
+
+  function show(name) {
+    view = name;
+    ['setup', 'list', 'kind', 'pin', 'cam', 'done'].forEach(function (v) { $(v).className = v === name ? 'on' : ''; });
+    lastTouch = Date.now();
+  }
+  function netSay() {
+    var bad = queue.filter(function (p) { return p.bad; }).length;
+    var wait = queue.length - bad;
+    var el = $('net');
+    if (bad) { el.textContent = '送れない打刻 ' + bad + ' 件（BRT へ）'; el.className = 'warn'; }
+    else if (wait) { el.textContent = '送信待ち ' + wait + ' 件'; el.className = 'warn'; }
+    else { el.textContent = online ? 'つながっています' : 'つながっていません（控えで動きます）'; el.className = online ? '' : 'warn'; }
+  }
+  var online = false;
+
+  function api(payload) {
+    payload.k = K;
+    return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: JSON.stringify(payload) })
+      .then(function (r) { return r.json(); });
+  }
+
+  // ---- 名前の一覧 ----
+  function todayStatus() {
+    if (!staff) { return {}; }
+    if (staff.day !== ymd()) { staff.status = {}; staff.day = ymd(); store('dk_staff', staff); }
+    return staff.status || {};
+  }
+  function loadList() {
+    if (!K) { show('setup'); return; }
+    api({ a: 'list' }).then(function (r) {
+      if (r && r.ok) {
+        online = true;
+        var st = r.status || {};
+        // まだ送れていない打刻は、手元の方が新しい
+        queue.forEach(function (p) { if (!p.bad && p.day === r.day) { st[p.n] = p.kind; } });
+        staff = { salt: r.salt, list: r.list, status: st, day: r.day };
+        store('dk_staff', staff);
+        if (view === 'setup') { show('list'); }
+        renderList();
+      } else if (r && r.why === 'k') {
+        online = true;
+        K = ''; store('dk_k', '');
+        $('kMsg').textContent = '合言葉が合いません。もう一度入れてください';
+        $('kMsg').className = 'msg ng';
+        show('setup');
+      }
+      netSay();
+    }).catch(function () {
+      online = false; netSay();
+      if (staff && view === 'setup') { show('list'); }
+      renderList();
+    });
+  }
+  function renderList() {
+    var box = $('names');
+    box.innerHTML = '';
+    if (!staff || !staff.list || !staff.list.length) {
+      $('listMsg').textContent = '名前の一覧がまだありません（スプシのタブ「従業員」に名前を入れてください）';
+      return;
+    }
+    $('listMsg').textContent = '名前を押してください';
+    var st = todayStatus();
+    staff.list.forEach(function (p) {
+      var b = document.createElement('button');
+      var s = document.createElement('span');
+      s.textContent = p.n;
+      b.appendChild(s);
+      var k = st[p.n];
+      if (k) {
+        var t = document.createElement('span');
+        t.className = 'tag' + (k === '休憩' ? ' rest' : (k === '退勤' ? ' out' : ''));
+        t.textContent = k === '休憩' ? '休憩中' : (k === '退勤' ? '退勤済' : '出勤中');
+        b.appendChild(t);
+      }
+      b.addEventListener('click', function () { pickName(p); });
+      box.appendChild(b);
+    });
+  }
+
+  // ---- 名前 → 種類 ----
+  function pickName(p) {
+    cur = { n: p.n, h: p.h, kind: '' };
+    $('kindName').textContent = p.n + ' さん';
+    var last = todayStatus()[p.n] || '';
+    var want = last === '休憩' ? ['復帰'] : ((last === '出勤' || last === '復帰') ? ['退勤', '休憩'] : ['出勤']);
+    Array.prototype.forEach.call(document.querySelectorAll('#kinds button'), function (b) {
+      b.className = want.indexOf(b.getAttribute('data-k')) >= 0 ? '' : 'dim';
+    });
+    show('kind');
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('#kinds button'), function (b) {
+    b.addEventListener('click', function () {
+      if (!cur) { return; }
+      cur.kind = b.getAttribute('data-k');
+      if (cur.h) { openPin(); } else { openCam(); }
+    });
+  });
+
+  // ---- パスコード（ページの中の数字ボタン。Chrome に「パスワード」と思わせない）----
+  var pinNow = '';
+  function sha256hex(text) {
+    return crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)).then(function (buf) {
+      return Array.prototype.map.call(new Uint8Array(buf), function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join('');
+    });
+  }
+  function drawDots() { $('dots').textContent = new Array(pinNow.length + 1).join('●'); }
+  function openPin() {
+    pinNow = ''; drawDots();
+    $('pinTitle').textContent = cur.n + ' さん：' + cur.kind;
+    $('pinMsg').textContent = 'パスコードを入れてください'; $('pinMsg').className = 'msg';
+    show('pin');
+  }
+  function checkPin(final) {
+    var tried = pinNow, who = cur;
+    sha256hex(staff.salt + '|' + who.n + '|' + tried).then(function (h) {
+      if (cur !== who || pinNow !== tried || view !== 'pin') { return; }
+      if (h === who.h) { openCam(); return; }
+      if (final) {
+        log('パスコードが違う');
+        pinNow = ''; drawDots();
+        $('pinMsg').textContent = '番号が違います。もう一度入れてください'; $('pinMsg').className = 'msg ng';
+      }
+    });
+  }
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9', '消す', '0', '決定'].forEach(function (c) {
+    var b = document.createElement('button');
+    b.textContent = c;
+    if (c === '消す' || c === '決定') { b.className = 'act'; }
+    b.addEventListener('click', function () {
+      if (c === '消す') { pinNow = pinNow.slice(0, -1); drawDots(); return; }
+      if (c === '決定') { if (pinNow) { checkPin(true); } return; }
+      if (pinNow.length >= 8) { return; }
+      pinNow += c; drawDots();
+      if (pinNow.length >= 4) { checkPin(pinNow.length >= 8); }
+    });
+    $('pad').appendChild(b);
+  });
+
+  // ---- カメラ（1 段目で確かめた手当て：撮るたびに止める・止まったら付け直す・前の写真と同じなら撮り直し）----
+  var video = $('video');
+  var stream = null, watchTimer = null, lastFrameAt = 0, restarts = 0;
+  function stopCamera() {
+    if (watchTimer) { clearInterval(watchTimer); watchTimer = null; }
+    if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+    video.pause(); video.srcObject = null; video.removeAttribute('src'); video.load();
+  }
+  function camSay(text, ng) { $('camMsg').textContent = text; $('camMsg').className = ng ? 'msg ng' : 'msg'; }
+  function openCam() {
+    $('camTitle').textContent = cur.n + ' さん：' + cur.kind;
+    $('shotBtn').textContent = '撮って「' + cur.kind + '」する';
+    restarts = 0;
+    show('cam');
+    startCamera();
+  }
+  function startCamera() {
+    stopCamera();
+    $('shotBtn').disabled = true;
+    camSay('カメラを付けています…');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camFail('このブラウザはカメラを使えません'); return; }
+    var mine = cur;
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false })
+      .then(function (s) {
+        if (cur !== mine || view !== 'cam') { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+        stream = s;
+        s.getVideoTracks()[0].addEventListener('ended', function () { if (stream === s) { onStall('線が切れた'); } });
+        video.srcObject = s;
+        return video.play().then(function () {
+          if (stream !== s) { return; }
+          lastFrameAt = Date.now();
+          watchFrames(s);
+          $('shotBtn').disabled = false;
+          camSay('顔を映して、下のボタンを押してください');
+        });
+      })
+      .catch(function (e) { camFail('カメラが付きません：' + (e && e.name ? e.name : e)); });
+  }
+  function camFail(text) {
+    log('カメラのエラー：' + text);
+    stopCamera();
+    camSay(text + '（もどって、もう一度やり直してください）', true);
+  }
+  function watchFrames(s) {
+    if (video.requestVideoFrameCallback) {
+      var onFrame = function () { lastFrameAt = Date.now(); if (stream === s) { video.requestVideoFrameCallback(onFrame); } };
+      video.requestVideoFrameCallback(onFrame);
+    }
+    var lastT = -1, lastTick = Date.now();
+    watchTimer = setInterval(function () {
+      var gap = Date.now() - lastTick; lastTick = Date.now();
+      if (gap > 5000 || document.hidden) { lastFrameAt = Date.now(); return; }
+      if (!video.requestVideoFrameCallback && video.currentTime !== lastT) { lastT = video.currentTime; lastFrameAt = Date.now(); }
+      if (video.paused || Date.now() - lastFrameAt > STALL_MS) { onStall(video.paused ? '映像が止' : 'コマが来ない'); }
+    }, 1000);
+  }
+  function onStall(why) {
+    log('映像が止まっていた（' + why + '）→ 付け直す');
+    restarts += 1;
+    if (restarts > 3) { camFail('カメラが続けて止まりました'); return; }
+    startCamera();
+  }
+  function smallGray(canvas) {
+    var c = document.createElement('canvas'); c.width = 32; c.height = 24;
+    var g = c.getContext('2d'); g.drawImage(canvas, 0, 0, 32, 24);
+    var d = g.getImageData(0, 0, 32, 24).data, o = [];
+    for (var i = 0; i < d.length; i += 4) { o.push((d[i] + d[i + 1] + d[i + 2]) / 3); }
+    return o;
+  }
+  function diffOf(a, b) { var s = 0; for (var i = 0; i < a.length; i++) { s += Math.abs(a[i] - b[i]); } return s / a.length; }
+
+  $('shotBtn').addEventListener('click', function () {
+    if (view !== 'cam' || !stream || !cur) { return; }
+    var w = video.videoWidth, h = video.videoHeight;
+    if (!w || !h || video.paused) { onStall('撮ろうとしたら映像が無い'); return; }
+    var canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+    canvas.getContext('2d').drawImage(video, 0, 0, w, h);
+    var small = smallGray(canvas), diffText = '';
+    if (prevSmall) {
+      var diff = diffOf(small, prevSmall);
+      diffText = diff.toFixed(1);
+      if (diff < SAME_LIMIT) {
+        log('前の写真とほぼ同じ（違い ' + diffText + '）→ 撮り直し');
+        camSay('前の写真と同じに見えます。カメラを付け直します。もう一度押してください', true);
+        restarts = 0; startCamera();
+        return;
+      }
+    }
+    prevSmall = small;
+    var photo = canvas.toDataURL('image/jpeg', 0.7);
+    stopCamera();
+
+    var now = new Date();
+    var p = { id: now.getTime().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+      n: cur.n, h: cur.h, kind: cur.kind, t: ymd(now) + ' ' + hhmmss(now), day: ymd(now),
+      photo: photo, diff: diffText, ver: VER };
+    queue.push(p);
+    if (!store('dk_q', queue)) { log('★打刻の控えを端末に書けなかった（容量）'); }
+    var st = todayStatus(); st[p.n] = p.kind; if (staff) { staff.status = st; store('dk_staff', staff); }
+    log('打刻を受けた：' + p.kind + '・違い ' + (diffText || '—') + '・写真 ' + Math.round(photo.length / 1000) + ' 千字');
+
+    $('shot').src = photo;
+    $('doneText').textContent = p.n + ' さん　' + p.kind + '　' + hhmmss(now).slice(0, 5);
+    show('done');
+    cur = null;
+    setTimeout(function () { $('shot').removeAttribute('src'); if (view === 'done') { goList(); } }, DONE_MS);
+    sendQueue();
+  });
+
+  // ---- 打刻を送る（届いたと返事が来るまで、端末に控えておく）----
+  var sending = false;
+  function sendQueue() {
+    netSay();
+    if (sending) { return; }
+    var p = null;
+    for (var i = 0; i < queue.length; i++) { if (!queue[i].bad) { p = queue[i]; break; } }
+    if (!p) { return; }
+    sending = true;
+    api({ a: 'punch', id: p.id, n: p.n, h: p.h, kind: p.kind, t: p.t, photo: p.photo, diff: p.diff, ver: p.ver })
+      .then(function (r) {
+        sending = false; online = true;
+        if (r && r.ok) {
+          queue = queue.filter(function (q) { return q.id !== p.id; });
+          log('打刻が届いた' + (r.dup ? '（2 回目・書かれていない）' : ''));
+        } else {
+          p.bad = (r && r.why) || 'ng';
+          log('★打刻が受け取られなかった：' + p.bad);
+        }
+        store('dk_q', queue);
+        sendQueue();
+      })
+      .catch(function () { sending = false; online = false; netSay(); log('打刻を送れなかった（あとで送り直す）'); });
+  }
+  setInterval(sendQueue, RETRY_MS);
+
+  // ---- もどる・時計・放っておかれたとき ----
+  function goList() { stopCamera(); cur = null; pinNow = ''; show(K ? 'list' : 'setup'); renderList(); }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-back]'), function (b) { b.addEventListener('click', goList); });
+  document.addEventListener('pointerdown', function () { lastTouch = Date.now(); }, true);
+  setInterval(function () {
+    $('clock').textContent = hhmmss();
+    if ((view === 'kind' || view === 'pin' || view === 'cam') && Date.now() - lastTouch > IDLE_MS) { log('さわられないので一覧にもどった（' + view + '）'); goList(); }
+  }, 1000);
+  setInterval(function () { if (view === 'list') { loadList(); } }, LIST_MS);
+
+  // 画面が消えたら必ずカメラを止めて一覧にもどる（1 段目の結論：戻ったら付け直すのが柱）
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      log('画面が消えた（' + view + '）');
+      if (view !== 'setup') { goList(); }
+      flushLog();
+    } else {
+      log('画面が戻った');
+      loadList(); sendQueue();
+    }
+  });
+
+  // ---- はじめの設定 ----
+  $('kBtn').addEventListener('click', function () {
+    var v = $('kIn').value.trim();
+    if (v.length < 8) { $('kMsg').textContent = '8 字以上です'; $('kMsg').className = 'msg ng'; return; }
+    K = v; store('dk_k', K); $('kIn').value = '';
+    $('kMsg').textContent = '確かめています…'; $('kMsg').className = 'msg';
+    loadList();
+  });
+
+  log('開いた：' + navigator.userAgent);
+  if (K) { show('list'); renderList(); } else { show('setup'); }
+  loadList(); sendQueue(); netSay();
+})();
+</script>
+</body>
+</html>
