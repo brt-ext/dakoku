@@ -44,7 +44,7 @@
 <body>
 <header>
   <span id="clock">--:--:--</span>
-  <small>打刻（試し中）版 0.2.3｜スマレジにも今までどおり打ってください</small>
+  <small>打刻（試し中）版 0.2.4｜スマレジにも今までどおり打ってください</small>
   <span id="net">準備中</span>
 </header>
 <main>
@@ -52,7 +52,9 @@
     <h2>はじめの設定</h2>
     <div class="msg">合言葉を入れてください（BRT が 1 回だけ入れます）</div>
     <input id="kIn" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <button class="wide" id="kBtn">決める</button>
+    <div class="msg">この端末はどちらですか？（端末が覚えます）</div>
+    <button class="wide" id="kBtn">職場のタブレット</button>
+    <button class="wide" id="kHome">自宅（リモート）</button>
     <div class="msg" id="kMsg"></div>
     <button class="sub back" id="kBack" data-back style="display:none">もどる</button>
   </section>
@@ -102,7 +104,7 @@
   var API = 'https://script.google.com/macros/s/AKfycbwD0MS4YrEspMXy9Fi0oP7uCq2hbCzhdSJgAuv0b0rQGDIq-5X8uBFVVFbIeDIrz5Qebw/exec';
   // 記録の文字だけの受け皿（1 段目と同じ。名前・写真は送らない）
   var LOG_URL = 'https://script.google.com/macros/s/AKfycbxw8Q2euOKPq-XJp0UUUlaGZCU0tXMXmstdXSmmRmpU7BWhjXUWqZ0HyPvTFH47VIxG/exec';
-  var VER = 'app0.2.3';
+  var VER = 'app0.2.4';
 
   var STALL_MS = 3000;     // 3 秒コマが来なければ「止まった」（1 段目と同じ）
   var SAME_LIMIT = 3.0;    // 前の写真との違いがこれ未満なら撮り直し（1 段目の実測：止まったコマ 0.0・別の写真の最小 14.0）
@@ -136,6 +138,7 @@
 
   // ---- 持っている物 ----
   var K = load('dk_k', '');
+  var M = load('dk_m', 'tablet');            // この端末の場所：tablet（職場）／remote（自宅）
   var staff = load('dk_staff', null);        // { salt, list:[{n,h}], status:{名前:種類}, day }
   var queue = load('dk_q', []);              // まだ送れていない打刻
   var cur = null;                            // 今打とうとしている { n, h, kind }
@@ -163,13 +166,13 @@
   $('net').addEventListener('click', function () {
     if (!K || view === 'setup' || view === 'cam') { return; }
     cur = null;
-    $('kMsg').textContent = wrongK ? '新しい合言葉を入れてください' : '合言葉を入れ直す時だけ使います'; $('kMsg').className = 'msg';
+    $('kMsg').textContent = wrongK ? '新しい合言葉を入れてください' : '合言葉か、使う場所を変える時だけ使います'; $('kMsg').className = 'msg';
     $('kBack').style.display = '';
     show('setup');
   });
 
   function api(payload) {
-    payload.k = K;
+    payload.k = K; payload.m = M;
     var ctl = new AbortController();
     var tm = setTimeout(function () { ctl.abort(); }, 60000);   // 仮：60 秒で返事が無ければ、あきらめて送り直す
     return fetch(API, { method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: JSON.stringify(payload) })
@@ -521,13 +524,15 @@
   });
 
   // ---- はじめの設定 ----
-  $('kBtn').addEventListener('click', function () {
+  function decide(place) {
     var v = $('kIn').value.trim();
     if (!v) { $('kMsg').textContent = '合言葉を入れてください'; $('kMsg').className = 'msg ng'; return; }
-    K = v; store('dk_k', K); $('kIn').value = '';
+    K = v; store('dk_k', K); M = place; store('dk_m', M); $('kIn').value = '';
     $('kMsg').textContent = '確かめています…'; $('kMsg').className = 'msg';
     loadList(true);
-  });
+  }
+  $('kBtn').addEventListener('click', function () { decide('tablet'); });
+  $('kHome').addEventListener('click', function () { decide('remote'); });
 
   queue.forEach(function (p) { if (p.bad && ['name', 'pin', 'nopin', 'bad', 'size'].indexOf(p.bad) < 0) { delete p.bad; } });
   log('開いた：' + navigator.userAgent);
