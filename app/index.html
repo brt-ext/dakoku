@@ -44,7 +44,7 @@
 <body>
 <header>
   <span id="clock">--:--:--</span>
-  <small>打刻（試し中）版 0.2.2｜スマレジにも今までどおり打ってください</small>
+  <small>打刻（試し中）版 0.2.3｜スマレジにも今までどおり打ってください</small>
   <span id="net">準備中</span>
 </header>
 <main>
@@ -102,7 +102,7 @@
   var API = 'https://script.google.com/macros/s/AKfycbwD0MS4YrEspMXy9Fi0oP7uCq2hbCzhdSJgAuv0b0rQGDIq-5X8uBFVVFbIeDIrz5Qebw/exec';
   // 記録の文字だけの受け皿（1 段目と同じ。名前・写真は送らない）
   var LOG_URL = 'https://script.google.com/macros/s/AKfycbxw8Q2euOKPq-XJp0UUUlaGZCU0tXMXmstdXSmmRmpU7BWhjXUWqZ0HyPvTFH47VIxG/exec';
-  var VER = 'app0.2.2';
+  var VER = 'app0.2.3';
 
   var STALL_MS = 3000;     // 3 秒コマが来なければ「止まった」（1 段目と同じ）
   var SAME_LIMIT = 3.0;    // 前の写真との違いがこれ未満なら撮り直し（1 段目の実測：止まったコマ 0.0・別の写真の最小 14.0）
@@ -155,15 +155,15 @@
     if (wrongK) { el.textContent = '合言葉が変わりました。ここを押して入れ直す（打刻は控えています）'; el.className = 'warn'; }
     else if (bad) { el.textContent = '送れない打刻 ' + bad + ' 件（BRT へ）'; el.className = 'warn'; }
     else if (wait) { el.textContent = '送信待ち ' + wait + ' 件'; el.className = 'warn'; }
-    else { el.textContent = online ? 'つながっています' : 'つながっていません（控えで動きます）'; el.className = online ? '' : 'warn'; }
+    else { el.textContent = online ? (isHome() ? 'リモート用の画面｜つながっています' : 'つながっています') : 'つながっていません（控えで動きます）'; el.className = online ? '' : 'warn'; }
   }
   var online = false, wrongK = false;
 
-  // 合言葉が変わった時は、上の帯を押すと入れ直せる
+  // 上の帯を押すと、いつでも合言葉を入れ直せる（もどるで元のまま）
   $('net').addEventListener('click', function () {
-    if (!wrongK) { return; }
-    stopCamera(); cur = null;
-    $('kMsg').textContent = '新しい合言葉を入れてください'; $('kMsg').className = 'msg';
+    if (!K || view === 'setup' || view === 'cam') { return; }
+    cur = null;
+    $('kMsg').textContent = wrongK ? '新しい合言葉を入れてください' : '合言葉を入れ直す時だけ使います'; $('kMsg').className = 'msg';
     $('kBack').style.display = '';
     show('setup');
   });
@@ -230,7 +230,7 @@
       if (k) {
         var t = document.createElement('span');
         t.className = 'tag' + (k === '休憩' ? ' rest' : (k === '退勤' ? ' out' : ''));
-        t.textContent = k === '休憩' ? '休憩中' : (k === '退勤' ? '退勤済' : '出勤中');
+        t.textContent = k === '休憩' ? '休憩中' : (k === '退勤' ? '退勤済' : (k === 'リモート' ? 'リモート' : '出勤中'));
         b.appendChild(t);
       }
       b.addEventListener('click', function () { pickName(p); });
