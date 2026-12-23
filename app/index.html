@@ -44,7 +44,7 @@
 <body>
 <header>
   <span id="clock">--:--:--</span>
-  <small>打刻（試し中）版 0.2.4｜スマレジにも今までどおり打ってください</small>
+  <small>打刻（試し中）版 0.2.5｜スマレジにも今までどおり打ってください</small>
   <span id="net">準備中</span>
 </header>
 <main>
@@ -104,12 +104,14 @@
   var API = 'https://script.google.com/macros/s/AKfycbwD0MS4YrEspMXy9Fi0oP7uCq2hbCzhdSJgAuv0b0rQGDIq-5X8uBFVVFbIeDIrz5Qebw/exec';
   // 記録の文字だけの受け皿（1 段目と同じ。名前・写真は送らない）
   var LOG_URL = 'https://script.google.com/macros/s/AKfycbxw8Q2euOKPq-XJp0UUUlaGZCU0tXMXmstdXSmmRmpU7BWhjXUWqZ0HyPvTFH47VIxG/exec';
-  var VER = 'app0.2.4';
+  var VER = 'app0.2.5';
 
   var STALL_MS = 3000;     // 3 秒コマが来なければ「止まった」（1 段目と同じ）
   var SAME_LIMIT = 3.0;    // 前の写真との違いがこれ未満なら撮り直し（1 段目の実測：止まったコマ 0.0・別の写真の最小 14.0）
   var IDLE_MS = 40000;     // 仮：40 秒さわらなければ一覧にもどる
   var DONE_MS = 2500;      // 仮：打刻のあと写真を見せる時間
+  var FIRST_MS = 5000;     // 仮：つながってから 5 秒たっても映像が来なければ付け直す
+  var NOCAM_MS = 8000;     // 仮：8 秒たってもカメラが付かなければ、自宅の端末に「写真なしで進む」を出す
   var LIST_MS = 300000;    // 仮：5 分ごとに名前の一覧を取り直す
   var RETRY_MS = 30000;    // 仮：送れなかった打刻は 30 秒ごとに送り直す
 
@@ -327,7 +329,9 @@
   // ---- カメラ（1 段目で確かめた手当て：撮るたびに止める・止まったら付け直す・前の写真と同じなら撮り直し）----
   var video = $('video');
   var stream = null, watchTimer = null, lastFrameAt = 0, restarts = 0;
+  var camTry = 0;   // 何回目の付け直しか。止めたあとに前の回の返事が来ても、使わない
   function stopCamera() {
+    camTry += 1;
     if (watchTimer) { clearInterval(watchTimer); watchTimer = null; }
     if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
     video.pause(); video.srcObject = null; video.removeAttribute('src'); video.load();
@@ -347,33 +351,40 @@
     $('camTitle').textContent = cur.n + ' さん：' + cur.kind;
     $('shotBtn').textContent = '撮って「' + cur.kind + '」する';
     $('noCamBtn').textContent = '写真なしで「' + cur.kind + '」する';
-    $('noCamBtn').style.display = isHome() ? '' : 'none';
     restarts = 0;
     show('cam');
     startCamera();
   }
+  // 「写真なしで進む」は自宅の端末だけ・カメラが使えない時だけ（カメラの無い PC のため・BRT 12/23）
+  function noCam(on) { $('noCamBtn').style.display = on && isHome() ? '' : 'none'; }
   function startCamera() {
     stopCamera();
     $('shotBtn').disabled = true;
+    noCam(false);
     camSay('カメラを付けています…');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camFail('このブラウザはカメラを使えません'); return; }
-    var mine = cur;
+    var mine = cur, go = camTry;
+    // 許可を聞かれたまま・返事が来ないまま止まった時も、自宅なら進める
+    setTimeout(function () { if (view === 'cam' && cur === mine && $('shotBtn').disabled) { noCam(true); } }, NOCAM_MS);
     if (camBc) { try { camBc.postMessage({ from: sid }); } catch (e) {} }   // ほかのタブの自前のページにカメラを放させる
     navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false })
       .then(function (s) {
-        if (cur !== mine || view !== 'cam') { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+        if (go !== camTry || cur !== mine || view !== 'cam') { s.getTracks().forEach(function (t) { t.stop(); }); return; }
         stream = s;
         s.getVideoTracks()[0].addEventListener('ended', function () { if (stream === s) { onStall('線が切れた'); } });
         video.srcObject = s;
+        // 線はつながったのに映像が 1 コマも来ない（12/23 にタブレットで起きた）→ 付け直す
+        setTimeout(function () { if (go === camTry && view === 'cam' && $('shotBtn').disabled) { onStall('初めの映像が来ない'); } }, FIRST_MS);
         return video.play().then(function () {
           if (stream !== s) { return; }
           lastFrameAt = Date.now();
           watchFrames(s);
-          $('shotBtn').disabled = false;
+          $('shotBtn').disabled = false; noCam(false);
           camSay('顔を映して、下のボタンを押してください');
         });
       })
       .catch(function (e) {
+        if (go !== camTry) { return; }
         var name = e && e.name ? e.name : String(e);
         // スマレジなど、ほかのタブがカメラを持ったままだと NotReadableError／AbortError になる（こちらからは放させられない）
         if (name === 'NotReadableError' || name === 'AbortError') {
@@ -385,7 +396,7 @@
   }
   function camFail(text) {
     log('カメラのエラー：' + text);
-    stopCamera();
+    stopCamera(); noCam(true);
     camSay(text + (isHome() ? '（写真なしで進めます）' : '（もどって、もう一度やり直してください）'), true);
   }
   function watchFrames(s) {
@@ -404,8 +415,9 @@
   function onStall(why) {
     log('映像が止まっていた（' + why + '）→ 付け直す');
     restarts += 1;
-    if (restarts > 3) { camFail('カメラが続けて止まりました'); return; }
+    if (restarts > 3) { camFail('カメラの映像が来ません。スマレジのタブがカメラを使っていたら、そのタブを閉じてください'); return; }
     startCamera();
+    camSay('映像が来ないので、カメラを付け直しています…（' + restarts + ' 回目）');
   }
   function smallGray(canvas) {
     var c = document.createElement('canvas'); c.width = 32; c.height = 24;
@@ -439,7 +451,6 @@
     takePunch(photo, diffText);
   });
 
-  // リモートだけ：カメラが動かなくても、許可を聞かれている途中でも進める
   $('noCamBtn').addEventListener('click', function () {
     if (view !== 'cam' || !cur || !isHome()) { return; }
     stopCamera();
