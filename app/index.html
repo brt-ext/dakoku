@@ -44,7 +44,7 @@
 <body>
 <header>
   <span id="clock">--:--:--</span>
-  <small>打刻（試し中）版 0.2.1｜スマレジにも今までどおり打ってください</small>
+  <small>打刻（試し中）版 0.2.2｜スマレジにも今までどおり打ってください</small>
   <span id="net">準備中</span>
 </header>
 <main>
@@ -54,6 +54,7 @@
     <input id="kIn" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
     <button class="wide" id="kBtn">決める</button>
     <div class="msg" id="kMsg"></div>
+    <button class="sub back" id="kBack" data-back style="display:none">もどる</button>
   </section>
 
   <section id="list">
@@ -101,7 +102,7 @@
   var API = 'https://script.google.com/macros/s/AKfycbwD0MS4YrEspMXy9Fi0oP7uCq2hbCzhdSJgAuv0b0rQGDIq-5X8uBFVVFbIeDIrz5Qebw/exec';
   // 記録の文字だけの受け皿（1 段目と同じ。名前・写真は送らない）
   var LOG_URL = 'https://script.google.com/macros/s/AKfycbxw8Q2euOKPq-XJp0UUUlaGZCU0tXMXmstdXSmmRmpU7BWhjXUWqZ0HyPvTFH47VIxG/exec';
-  var VER = 'app0.2.1';
+  var VER = 'app0.2.2';
 
   var STALL_MS = 3000;     // 3 秒コマが来なければ「止まった」（1 段目と同じ）
   var SAME_LIMIT = 3.0;    // 前の写真との違いがこれ未満なら撮り直し（1 段目の実測：止まったコマ 0.0・別の写真の最小 14.0）
@@ -151,12 +152,21 @@
     var bad = queue.filter(function (p) { return p.bad; }).length;
     var wait = queue.length - bad;
     var el = $('net');
-    if (wrongK) { el.textContent = '合言葉が合いません（BRT へ）。打刻は控えています'; el.className = 'warn'; }
+    if (wrongK) { el.textContent = '合言葉が変わりました。ここを押して入れ直す（打刻は控えています）'; el.className = 'warn'; }
     else if (bad) { el.textContent = '送れない打刻 ' + bad + ' 件（BRT へ）'; el.className = 'warn'; }
     else if (wait) { el.textContent = '送信待ち ' + wait + ' 件'; el.className = 'warn'; }
     else { el.textContent = online ? 'つながっています' : 'つながっていません（控えで動きます）'; el.className = online ? '' : 'warn'; }
   }
   var online = false, wrongK = false;
+
+  // 合言葉が変わった時は、上の帯を押すと入れ直せる
+  $('net').addEventListener('click', function () {
+    if (!wrongK) { return; }
+    stopCamera(); cur = null;
+    $('kMsg').textContent = '新しい合言葉を入れてください'; $('kMsg').className = 'msg';
+    $('kBack').style.display = '';
+    show('setup');
+  });
 
   function api(payload) {
     payload.k = K;
@@ -185,11 +195,12 @@
         store('dk_staff', staff);
         if (view === 'setup') { show('list'); }
         renderList();
+        if (first) { sendQueue(); }
       } else if (r && r.why === 'k') {
         online = true;
         // ふだんの合言葉ちがいでは、端末の合言葉を消さない（スプシの欄を 1 回まちがえただけで全部の端末が止まるため）
         if (!first && staff) { wrongK = true; netSay(); return; }
-        K = ''; store('dk_k', '');
+        K = ''; store('dk_k', ''); $('kBack').style.display = 'none';
         $('kMsg').textContent = '合言葉が合いません。もう一度入れてください';
         $('kMsg').className = 'msg ng';
         show('setup');
