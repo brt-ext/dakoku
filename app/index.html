@@ -44,7 +44,7 @@
 <body>
 <header>
   <span id="clock">--:--:--</span>
-  <small>打刻（試し中）版 0.2.0｜スマレジにも今までどおり打ってください</small>
+  <small>打刻（試し中）版 0.2.1｜スマレジにも今までどおり打ってください</small>
   <span id="net">準備中</span>
 </header>
 <main>
@@ -68,7 +68,6 @@
       <button data-k="退勤">退勤</button>
       <button data-k="休憩">休憩</button>
       <button data-k="復帰">復帰</button>
-      <button data-k="リモート" style="grid-column:1 / 3">リモート勤務</button>
     </div>
     <button class="sub back" data-back>もどる</button>
   </section>
@@ -86,6 +85,7 @@
     <div id="stage"><video id="video" playsinline muted></video></div>
     <div class="msg" id="camMsg"></div>
     <button class="wide" id="shotBtn" disabled>撮る</button>
+    <button class="wide sub" id="noCamBtn" style="display:none">写真なしで進む</button>
     <button class="sub back" data-back>もどる</button>
   </section>
 
@@ -101,7 +101,7 @@
   var API = 'https://script.google.com/macros/s/AKfycbwD0MS4YrEspMXy9Fi0oP7uCq2hbCzhdSJgAuv0b0rQGDIq-5X8uBFVVFbIeDIrz5Qebw/exec';
   // 記録の文字だけの受け皿（1 段目と同じ。名前・写真は送らない）
   var LOG_URL = 'https://script.google.com/macros/s/AKfycbxw8Q2euOKPq-XJp0UUUlaGZCU0tXMXmstdXSmmRmpU7BWhjXUWqZ0HyPvTFH47VIxG/exec';
-  var VER = 'app0.2.0';
+  var VER = 'app0.2.1';
 
   var STALL_MS = 3000;     // 3 秒コマが来なければ「止まった」（1 段目と同じ）
   var SAME_LIMIT = 3.0;    // 前の写真との違いがこれ未満なら撮り直し（1 段目の実測：止まったコマ 0.0・別の写真の最小 14.0）
@@ -219,7 +219,7 @@
       if (k) {
         var t = document.createElement('span');
         t.className = 'tag' + (k === '休憩' ? ' rest' : (k === '退勤' ? ' out' : ''));
-        t.textContent = k === '休憩' ? '休憩中' : (k === '退勤' ? '退勤済' : (k === 'リモート' ? 'リモート' : '出勤中'));
+        t.textContent = k === '休憩' ? '休憩中' : (k === '退勤' ? '退勤済' : '出勤中');
         b.appendChild(t);
       }
       b.addEventListener('click', function () { pickName(p); });
@@ -228,16 +228,15 @@
   }
 
   // ---- 名前 → 種類 ----
+  function isHome() { return !!staff && staff.mode === 'remote'; }
   function pickName(p) {
     if (!p.h) { $('listMsg').textContent = p.n + ' さんのパスコードがまだ登録されていません（BRT へ）'; return; }
-    var home = staff.mode === 'remote';
     cur = { n: p.n, h: p.h, kind: '' };
     $('kindName').textContent = p.n + ' さん';
     var last = todayStatus()[p.n] || '';
-    var want = home ? ['リモート'] : last === '休憩' ? ['復帰'] : ((last === '出勤' || last === '復帰') ? ['退勤', '休憩'] : ['出勤']);
+    var want = last === '休憩' ? ['復帰'] : ((last === '出勤' || last === '復帰') ? ['退勤', '休憩'] : ['出勤']);
     Array.prototype.forEach.call(document.querySelectorAll('#kinds button'), function (b) {
       b.className = want.indexOf(b.getAttribute('data-k')) >= 0 ? '' : 'dim';
-      b.style.display = (b.getAttribute('data-k') === 'リモート') === home ? '' : 'none';
     });
     show('kind');
   }
@@ -263,37 +262,29 @@
     $('pinMsg').textContent = 'パスコードを入れてください'; $('pinMsg').className = 'msg';
     show('pin');
   }
-  // リモート勤務：写真なし。番号は受け皿で確かめるので、その場で送って返事を待つ
-  var remoteBusy = false;
-  function sendRemote() {
-    if (remoteBusy) { return; }
-    var who = cur, now = new Date(), pin = pinNow;
-    if (who.pin !== pin) { who.pin = pin; who.id = now.getTime().toString(36) + '-' + Math.random().toString(36).slice(2, 8); who.t = ymd(now) + ' ' + hhmmss(now); }
-    remoteBusy = true;
-    $('pinMsg').textContent = '送っています…'; $('pinMsg').className = 'msg';
-    api({ a: 'punch', id: who.id, n: who.n, pin: pin, kind: who.kind, t: who.t, photo: '', diff: '', ver: VER }).then(function (r) {
-      remoteBusy = false;
-      if (r && r.ok) {
-        var st = todayStatus(); st[who.n] = who.kind; staff.status = st; store('dk_staff', staff);
-        log('リモートの打刻が届いた');
-        $('stage2').style.display = 'none';
-        $('doneText').textContent = who.n + ' さん　リモート勤務　' + who.t.slice(11, 16) + '　届きました';
-        cur = null; pinNow = ''; show('done');
-        setTimeout(function () { if (view === 'done') { goList(); } }, DONE_MS);
-        return;
-      }
-      if (cur !== who) { return; }
-      var why = (r && r.why) || 'ng';
-      if (why === 'pin') { pinNow = ''; drawDots(); }
-      $('pinMsg').textContent = why === 'pin' ? '番号が違います。もう一度入れてください' : 'うまく届きませんでした。もう一度「決定」を押してください（' + why + '）';
+  // リモートの画面：番号は受け皿で確かめる（家の端末には照合の材料を置かない）
+  var asking = '';
+  function checkPinHome() {
+    var tried = pinNow, who = cur;
+    if (asking === tried) { return; }
+    asking = tried;
+    $('pinMsg').textContent = '確かめています…'; $('pinMsg').className = 'msg';
+    api({ a: 'pin', n: who.n, pin: tried }).then(function (r) {
+      asking = '';
+      if (cur !== who || pinNow !== tried || view !== 'pin') { return; }
+      if (r && r.ok) { who.h = r.h; openCam(); return; }
+      pinNow = ''; drawDots();
+      $('pinMsg').textContent = r && r.why === 'pin' ? '番号が違います。もう一度入れてください' : 'うまくいきませんでした。もう一度入れてください';
       $('pinMsg').className = 'msg ng';
     }).catch(function () {
-      remoteBusy = false;
-      if (cur !== who) { return; }
-      $('pinMsg').textContent = 'つながりません。もう一度「決定」を押してください'; $('pinMsg').className = 'msg ng';
+      asking = '';
+      if (cur !== who || view !== 'pin') { return; }
+      pinNow = ''; drawDots();
+      $('pinMsg').textContent = 'つながりません。もう一度入れてください'; $('pinMsg').className = 'msg ng';
     });
   }
   function checkPin(final) {
+    if (isHome()) { checkPinHome(); return; }
     var tried = pinNow, who = cur;
     sha256hex(staff.salt + '|' + who.n + '|' + tried).then(function (h) {
       if (cur !== who || pinNow !== tried || view !== 'pin') { return; }
@@ -311,10 +302,10 @@
     if (c === '消す' || c === '決定') { b.className = 'act'; }
     b.addEventListener('click', function () {
       if (c === '消す') { pinNow = pinNow.slice(0, -1); drawDots(); return; }
-      if (c === '決定') { if (pinNow) { if (cur && cur.kind === 'リモート') { sendRemote(); } else { checkPin(true); } } return; }
+      if (c === '決定') { if (pinNow) { checkPin(true); } return; }
       if (pinNow.length >= 8) { return; }
       pinNow += c; drawDots();
-      if (pinNow.length >= 4 && cur && cur.kind !== 'リモート') { checkPin(pinNow.length >= 8); }
+      if (pinNow.length >= 4) { checkPin(pinNow.length >= 8); }
     });
     $('pad').appendChild(b);
   });
@@ -341,6 +332,8 @@
   function openCam() {
     $('camTitle').textContent = cur.n + ' さん：' + cur.kind;
     $('shotBtn').textContent = '撮って「' + cur.kind + '」する';
+    $('noCamBtn').textContent = '写真なしで「' + cur.kind + '」する';
+    $('noCamBtn').style.display = isHome() ? '' : 'none';
     restarts = 0;
     show('cam');
     startCamera();
@@ -379,7 +372,7 @@
   function camFail(text) {
     log('カメラのエラー：' + text);
     stopCamera();
-    camSay(text + '（もどって、もう一度やり直してください）', true);
+    camSay(text + (isHome() ? '（写真なしで進めます）' : '（もどって、もう一度やり直してください）'), true);
   }
   function watchFrames(s) {
     if (video.requestVideoFrameCallback) {
@@ -432,6 +425,13 @@
     takePunch(photo, diffText);
   });
 
+  // リモートだけ：カメラが動かなくても、許可を聞かれている途中でも進める
+  $('noCamBtn').addEventListener('click', function () {
+    if (view !== 'cam' || !cur || !isHome()) { return; }
+    stopCamera();
+    takePunch('', '');
+  });
+
   // 打刻を 1 つ受ける
   function takePunch(photo, diffText) {
     if (!cur) { return; }
@@ -444,8 +444,8 @@
     var st = todayStatus(); st[p.n] = p.kind; if (staff) { staff.status = st; store('dk_staff', staff); }
     log('打刻を受けた：' + p.kind + '・違い ' + (diffText || '—') + '・写真 ' + Math.round(photo.length / 1000) + ' 千字');
 
-    $('shot').src = photo;
-    $('stage2').style.display = '';
+    if (photo) { $('shot').src = photo; }
+    $('stage2').style.display = photo ? '' : 'none';
     $('doneText').textContent = p.n + ' さん　' + p.kind + '　' + hhmmss(now).slice(0, 5);
     show('done');
     cur = null;
