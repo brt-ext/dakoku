@@ -12,7 +12,12 @@
   #clock { font-size: 30px; font-weight: bold; letter-spacing: 1px; }
   header small { opacity: .85; font-size: 13px; }
   #net { margin-left: auto; font-size: 13px; padding: 3px 8px; border-radius: 6px; background: #46586b; }
+  #net.ok { background: #2e8b3d; }
   #net.warn { background: #b86a00; }
+  #outBtn { font-size: 13px; padding: 5px 12px; border-radius: 6px; background: #46586b; }
+  #ask { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.55); align-items: center; justify-content: center; padding: 20px; z-index: 9; }
+  #ask.on { display: flex; }
+  #ask div { background: #fff; border-radius: 12px; padding: 22px 18px; max-width: 420px; width: 100%; text-align: center; font-size: 20px; }
   main { padding: 12px; max-width: 760px; margin: 0 auto; }
   section { display: none; }
   section.on { display: block; }
@@ -44,19 +49,19 @@
 <body>
 <header>
   <span id="clock">--:--:--</span>
-  <small>打刻（試し中）版 0.2.5｜スマレジにも今までどおり打ってください</small>
-  <span id="net">準備中</span>
+  <small>打刻（試し中）版 0.2.6｜スマレジにも今までどおり打ってください</small>
+  <span id="net">確認中…</span>
+  <button id="outBtn" style="display:none">ログアウト</button>
 </header>
 <main>
   <section id="setup">
-    <h2>はじめの設定</h2>
-    <div class="msg">合言葉を入れてください（BRT が 1 回だけ入れます）</div>
+    <h2>管理画面</h2>
+    <div class="msg">ログインパスを入れてください（管理者が 1 回だけ入れます）</div>
     <input id="kIn" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
     <div class="msg">この端末はどちらですか？（端末が覚えます）</div>
     <button class="wide" id="kBtn">職場のタブレット</button>
     <button class="wide" id="kHome">自宅（リモート）</button>
     <div class="msg" id="kMsg"></div>
-    <button class="sub back" id="kBack" data-back style="display:none">もどる</button>
   </section>
 
   <section id="list">
@@ -97,6 +102,11 @@
     <div id="doneText"></div>
   </section>
 </main>
+<div id="ask"><div>
+  ログアウトして管理画面に移行しますか？
+  <button class="wide" id="askNo">いいえ（もどる）</button>
+  <button class="wide sub" id="askYes">ログアウトする</button>
+</div></div>
 
 <script>
 (function () {
@@ -104,7 +114,7 @@
   var API = 'https://script.google.com/macros/s/AKfycbwD0MS4YrEspMXy9Fi0oP7uCq2hbCzhdSJgAuv0b0rQGDIq-5X8uBFVVFbIeDIrz5Qebw/exec';
   // 記録の文字だけの受け皿（1 段目と同じ。名前・写真は送らない）
   var LOG_URL = 'https://script.google.com/macros/s/AKfycbxw8Q2euOKPq-XJp0UUUlaGZCU0tXMXmstdXSmmRmpU7BWhjXUWqZ0HyPvTFH47VIxG/exec';
-  var VER = 'app0.2.5';
+  var VER = 'app0.2.6';
 
   var STALL_MS = 3000;     // 3 秒コマが来なければ「止まった」（1 段目と同じ）
   var SAME_LIMIT = 3.0;    // 前の写真との違いがこれ未満なら撮り直し（1 段目の実測：止まったコマ 0.0・別の写真の最小 14.0）
@@ -151,27 +161,39 @@
   function show(name) {
     view = name;
     ['setup', 'list', 'kind', 'pin', 'cam', 'done'].forEach(function (v) { $(v).className = v === name ? 'on' : ''; });
+    $('outBtn').style.display = name === 'list' && K ? '' : 'none';   // 誤って触らないよう、名前の一覧の時だけ出す
     lastTouch = Date.now();
+    netSay();
   }
   function netSay() {
     var bad = queue.filter(function (p) { return p.bad; }).length;
     var wait = queue.length - bad;
     var el = $('net');
-    if (wrongK) { el.textContent = '合言葉が変わりました。ここを押して入れ直す（打刻は控えています）'; el.className = 'warn'; }
-    else if (bad) { el.textContent = '送れない打刻 ' + bad + ' 件（BRT へ）'; el.className = 'warn'; }
-    else if (wait) { el.textContent = '送信待ち ' + wait + ' 件'; el.className = 'warn'; }
-    else { el.textContent = online ? (isHome() ? 'リモート用の画面｜つながっています' : 'つながっています') : 'つながっていません（控えで動きます）'; el.className = online ? '' : 'warn'; }
+    var say = function (text, cls) { el.textContent = text; el.className = cls; };
+    if (!K || view === 'setup') { say('ログインパスの入力待ち', 'warn'); }
+    else if (wrongK) { say('ログインパスが変わりました（管理者へ）', 'warn'); }
+    else if (netBad) { say('ネットにつながっていません（打刻はできます）', 'warn'); }
+    else if (bad) { say('送れない打刻 ' + bad + ' 件（管理者へ）', 'warn'); }
+    else if (wait) { say('送信待ち ' + wait + ' 件', 'warn'); }
+    else if (!online) { say('確認中…', ''); }
+    else { say(isHome() ? 'リモート用の画面｜つながっています' : 'つながっています', 'ok'); }
   }
-  var online = false, wrongK = false;
+  // online＝返事が来た／netBad＝送ったのに返事が来なかった
+  var online = false, netBad = false, wrongK = false;
+  function netOk(ok) { online = ok; netBad = !ok; }
 
-  // 上の帯を押すと、いつでも合言葉を入れ直せる（もどるで元のまま）
-  $('net').addEventListener('click', function () {
-    if (!K || view === 'setup' || view === 'cam') { return; }
-    cur = null;
-    $('kMsg').textContent = wrongK ? '新しい合言葉を入れてください' : '合言葉か、使う場所を変える時だけ使います'; $('kMsg').className = 'msg';
-    $('kBack').style.display = '';
+  // ---- ログアウト：確かめてから、端末の覚えたログインパスと名前の一覧を消す（まだ送れていない打刻は残す）----
+  $('outBtn').addEventListener('click', function () { $('ask').className = 'on'; });
+  $('askNo').addEventListener('click', function () { $('ask').className = ''; });
+  $('askYes').addEventListener('click', function () {
+    $('ask').className = '';
+    log('ログアウトした');
+    K = ''; store('dk_k', ''); staff = null; store('dk_staff', null); wrongK = false; cur = null;
+    $('kMsg').textContent = ''; $('kMsg').className = 'msg';
     show('setup');
   });
+  // ほかのタブでログイン・ログアウトしたら、このタブもそろえる
+  window.addEventListener('storage', function (e) { if (e.key === 'dk_k') { location.reload(); } });
 
   function api(payload) {
     payload.k = K; payload.m = M;
@@ -190,9 +212,11 @@
   }
   function loadList(first) {
     if (!K) { show('setup'); return; }
+    var k0 = K;
     api({ a: 'list' }).then(function (r) {
+      if (K !== k0) { return; }   // 待っている間にログアウトした
       if (r && r.ok) {
-        online = true; wrongK = false;
+        netOk(true); wrongK = false;
         var st = r.status || {};
         // まだ送れていない打刻は、手元の方が新しい
         queue.forEach(function (p) { if (!p.bad && p.day === r.day) { st[p.n] = p.kind; } });
@@ -202,17 +226,25 @@
         renderList();
         if (first) { sendQueue(); }
       } else if (r && r.why === 'k') {
-        online = true;
+        netOk(true);
         // ふだんの合言葉ちがいでは、端末の合言葉を消さない（スプシの欄を 1 回まちがえただけで全部の端末が止まるため）
         if (!first && staff) { wrongK = true; netSay(); return; }
-        K = ''; store('dk_k', ''); $('kBack').style.display = 'none';
-        $('kMsg').textContent = '合言葉が合いません。もう一度入れてください';
+        K = ''; store('dk_k', '');
+        $('kMsg').textContent = 'ログインパスが合いません。もう一度入れてください';
         $('kMsg').className = 'msg ng';
         show('setup');
       }
       netSay();
     }).catch(function () {
-      online = false; netSay();
+      if (K !== k0) { return; }
+      netOk(false);
+      if (first && !staff) {
+        K = ''; store('dk_k', '');
+        $('kMsg').textContent = 'ネットにつながりません。もう一度押してください'; $('kMsg').className = 'msg ng';
+        show('setup');
+        return;
+      }
+      netSay();
       if (staff && view === 'setup') { show('list'); }
       renderList();
     });
@@ -246,7 +278,7 @@
   // ---- 名前 → 種類 ----
   function isHome() { return !!staff && staff.mode === 'remote'; }
   function pickName(p) {
-    if (!p.h) { $('listMsg').textContent = p.n + ' さんのパスコードがまだ登録されていません（BRT へ）'; return; }
+    if (!p.h) { $('listMsg').textContent = p.n + ' さんのパスコードがまだ登録されていません（管理者へ）'; return; }
     cur = { n: p.n, h: p.h, kind: '' };
     $('kindName').textContent = p.n + ' さん';
     var last = todayStatus()[p.n] || '';
@@ -388,15 +420,17 @@
         var name = e && e.name ? e.name : String(e);
         // スマレジなど、ほかのタブがカメラを持ったままだと NotReadableError／AbortError になる（こちらからは放させられない）
         if (name === 'NotReadableError' || name === 'AbortError') {
-          camFail('ほかのタブ（スマレジなど）がカメラを使っています。そのタブを閉じてください：' + name);
+          camFail(CAM_BUSY, name);
         } else {
           camFail('カメラが付きません：' + name);
         }
       });
   }
-  function camFail(text) {
-    log('カメラのエラー：' + text);
+  var CAM_BUSY = 'スマレジのタブを閉じるか、一度スリープを押してください';   // 文は BRT（12/23）
+  function camFail(text, why) {
+    log('カメラのエラー：' + text + (why ? '：' + why : ''));
     stopCamera(); noCam(true);
+    if (text === CAM_BUSY) { camSay(isHome() ? 'カメラの映像が来ません（写真なしで進めます）' : text, true); return; }
     camSay(text + (isHome() ? '（写真なしで進めます）' : '（もどって、もう一度やり直してください）'), true);
   }
   function watchFrames(s) {
@@ -415,7 +449,7 @@
   function onStall(why) {
     log('映像が止まっていた（' + why + '）→ 付け直す');
     restarts += 1;
-    if (restarts > 3) { camFail('カメラの映像が来ません。スマレジのタブがカメラを使っていたら、そのタブを閉じてください'); return; }
+    if (restarts > 3) { camFail(CAM_BUSY, '映像が来ない'); return; }
     startCamera();
     camSay('映像が来ないので、カメラを付け直しています…（' + restarts + ' 回目）');
   }
@@ -482,14 +516,14 @@
   var sending = false;
   function sendQueue() {
     netSay();
-    if (sending) { return; }
+    if (sending || !K) { return; }
     var p = null;
     for (var i = 0; i < queue.length; i++) { if (!queue[i].bad) { p = queue[i]; break; } }
     if (!p) { return; }
     sending = true;
     api({ a: 'punch', id: p.id, n: p.n, h: p.h, kind: p.kind, t: p.t, photo: p.photo, diff: p.diff, ver: p.ver })
       .then(function (r) {
-        sending = false; online = true;
+        sending = false; netOk(true);
         if (r && r.ok) {
           queue = queue.filter(function (q) { return q.id !== p.id; });
           log('打刻が届いた' + (r.dup ? '（2 回目・書かれていない）' : ''));
@@ -508,7 +542,7 @@
         store('dk_q', queue);
         sendQueue();
       })
-      .catch(function () { sending = false; online = false; netSay(); log('打刻を送れなかった（あとで送り直す）'); });
+      .catch(function () { sending = false; netOk(false); netSay(); log('打刻を送れなかった（あとで送り直す）'); });
   }
   setInterval(sendQueue, RETRY_MS);
 
@@ -537,7 +571,7 @@
   // ---- はじめの設定 ----
   function decide(place) {
     var v = $('kIn').value.trim();
-    if (!v) { $('kMsg').textContent = '合言葉を入れてください'; $('kMsg').className = 'msg ng'; return; }
+    if (!v) { $('kMsg').textContent = 'ログインパスを入れてください'; $('kMsg').className = 'msg ng'; return; }
     K = v; store('dk_k', K); M = place; store('dk_m', M); $('kIn').value = '';
     $('kMsg').textContent = '確かめています…'; $('kMsg').className = 'msg';
     loadList(true);
